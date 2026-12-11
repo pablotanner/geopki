@@ -48,7 +48,9 @@ SELECT (
   END
 ) INTO z_right_child_hash;
 
--- concatenate the certificate_hashes array
+-- concatenate the certificate_hashes array. Since map version 2 it holds
+-- entries (type | hash, see pkg/crypto/entry.go), and the prefixes are 0x02
+-- (leaf) and 0x03 (inner node) instead of 0x00 and 0x01, as in Node.Hash
 SELECT string_agg(sq.certificate_hash, '')
 INTO concatenated_certificate_hashes
 FROM (
@@ -70,15 +72,15 @@ RETURN (
     WHEN (len_51 > 51 OR len_15 > 15) THEN NULL
     -- invalid bit string
     WHEN (len_51 = 0 AND len_15 > 0) THEN NULL
-    -- for leaves the hash is H(0 || H(C_0) || H(C_1) | ...)
+    -- for leaves the hash is H(2 || E_0 || E_1 | ...), E_i the sorted entries
     WHEN len_51 = 51 and len_15 = 15 THEN sha256(
-      bytea '\x00' || concatenated_certificate_hashes
+      bytea '\x02' || concatenated_certificate_hashes
     )
     ELSE (
       CASE
           -- if no certificates, omit last hash
           WHEN cardinality(certificate_hashes) = 0 THEN sha256(
-            (bytea '\x01') ||
+            (bytea '\x03') ||
             xy_left_child_hash ||
             xy_right_child_hash ||
             z_left_child_hash ||
@@ -86,7 +88,7 @@ RETURN (
           )
           -- otherwise add it last
           ELSE sha256(
-            (bytea '\x01') ||
+            (bytea '\x03') ||
             xy_left_child_hash ||
             xy_right_child_hash ||
             z_left_child_hash ||

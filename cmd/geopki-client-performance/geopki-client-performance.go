@@ -145,7 +145,7 @@ func main() {
 	// count the total number of certificate hashes
 	certificateHashCount := 0
 	for _, n := range response.Nodes {
-		certificateHashCount += len(n.GetCertificateHashes())
+		certificateHashCount += len(n.GetEntries())
 	}
 
 	fmt.Printf(

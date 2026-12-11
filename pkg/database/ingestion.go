@@ -18,11 +18,11 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
-// encodes a slice of hashes in a postgres compatible string
-func bytesSliceToPostgresArray(bs []crypto.SHA256Hash) string {
+// encodes a slice of entries (or hashes) in a postgres compatible string
+func bytesSliceToPostgresArray(bs [][]byte) string {
 	encodedExpiredCertificateHashes := make([]string, len(bs))
 	for i, b := range bs {
-		encodedExpiredCertificateHashes[i] = fmt.Sprintf("E'\\\\x%s'::bytea", hex.EncodeToString(b[:]))
+		encodedExpiredCertificateHashes[i] = fmt.Sprintf("E'\\\\x%s'::bytea", hex.EncodeToString(b))
 	}
 
 	expiredCertificateHashesArray := "ARRAY[" + strings.Join(encodedExpiredCertificateHashes, ",") + "]::bytea[]"
@@ -30,16 +30,17 @@ func bytesSliceToPostgresArray(bs []crypto.SHA256Hash) string {
 	return expiredCertificateHashesArray
 }
 
-// retrieves the set of all certificates in the database that expire before the given time
-// according to https://www.rfc-editor.org/rfc/rfc5280#section-4.1.2.5, the values are inclusive
+// retrieves the entries of all certificates in the database that expire before the given time
+// according to https://www.rfc-editor.org/rfc/rfc5280#section-4.1.2.5, the values are inclusive.
+// The nodes hold entries (type | hash, see crypto.NewEntry), which follow from the stored certificates
 func expiredCertificateHashes(
 	timestamp string,
 	transaction pgx.Tx,
 	ctx context.Context,
-) ([]crypto.SHA256Hash, error) {
+) ([][]byte, error) {
 	rows, err := transaction.Query(
 		ctx,
-		"SELECT certificate_hash "+
+		"SELECT certificate "+
 			"FROM certificates "+
 			"WHERE not_valid_after < '"+timestamp+"'",
 	)
@@ -49,18 +50,22 @@ func expiredCertificateHashes(
 
 	defer rows.Close()
 
-	// collect all certificate hashes
-	certificateHashes := make([]crypto.SHA256Hash, 0)
+	// collect the entries of all expired certificates
+	certificateHashes := make([][]byte, 0)
 
 	for rows.Next() {
-		var dbCertificateHash []byte
-		err := rows.Scan(&dbCertificateHash)
+		var dbCertificate []byte
+		err := rows.Scan(&dbCertificate)
 
 		if err != nil {
 			return nil, err
 		}
 
-		certificateHashes = append(certificateHashes, crypto.BytesToHash(dbCertificateHash))
+		certificate, err := crypto.UnmarshalGeoCertificate(dbCertificate)
+		if err != nil {
+			return nil, fmt.Errorf("failed parsing an expired certificate: %v", err)
+		}
+		certificateHashes = append(certificateHashes, certificate.Entries()...)
 	}
 
 	err = rows.Err()
@@ -74,7 +79,7 @@ func expiredCertificateHashes(
 // removes the set of expired certificates and returns the list of bit strings that
 // need updating
 func findAndRemoveExpiredCertificates(
-	certificatesToRemove map[bitstring.RawBitStringPair]([]crypto.SHA256Hash),
+	certificatesToRemove map[bitstring.RawBitStringPair]([][]byte),
 	t time.Time,
 	transaction pgx.Tx,
 	ctx context.Context,
@@ -162,7 +167,7 @@ var addCertificatesQueryStringBuilderPool = sync.Pool{
 // returns a map from bit strings to the set of certificates that has to be added to the respective node
 func insertCertificates(
 	certificates []*crypto.GeoCertificate,
-	certificatesToAdd map[bitstring.RawBitStringPair]([]crypto.SHA256Hash),
+	certificatesToAdd map[bitstring.RawBitStringPair]([][]byte),
 	fGrow float64,
 	transaction pgx.Tx,
 	ctx context.Context,
@@ -185,6 +190,7 @@ func insertCertificates(
 	for i, certificate := range certificates {
 
 		certificateHash := certificate.Hash()
+		entries := certificate.Entries()
 
 		// append values to query for insertion
 
@@ -211,7 +217,7 @@ func insertCertificates(
 		for _, b := range bitstrings {
 			// certificatesToAdd[*b] might be nil but go allows appending to nil -> new list
 			// update list to contain (possibly) new pointer
-			certificatesToAdd[*b] = append(certificatesToAdd[*b], certificateHash)
+			certificatesToAdd[*b] = append(certificatesToAdd[*b], entries...)
 		}
 	}
 
@@ -231,7 +237,7 @@ var certificatesToAddPool = sync.Pool{
 		// The Pool's New function should generally only return pointer
 		// types, since a pointer can be put into the return interface
 		// value without an allocation:
-		return make(map[bitstring.RawBitStringPair]([]crypto.SHA256Hash))
+		return make(map[bitstring.RawBitStringPair]([][]byte))
 	},
 }
 
@@ -240,7 +246,7 @@ var certificatesToRemovePool = sync.Pool{
 		// The Pool's New function should generally only return pointer
 		// types, since a pointer can be put into the return interface
 		// value without an allocation:
-		return make(map[bitstring.RawBitStringPair]([]crypto.SHA256Hash))
+		return make(map[bitstring.RawBitStringPair]([][]byte))
 	},
 }
 
@@ -271,7 +277,7 @@ func AddNewCertificates(
 	ctx context.Context,
 ) error {
 
-	certificatesToAdd := certificatesToAddPool.Get().(map[bitstring.RawBitStringPair]([]crypto.SHA256Hash))
+	certificatesToAdd := certificatesToAddPool.Get().(map[bitstring.RawBitStringPair]([][]byte))
 	var err error
 
 	defer func() {
@@ -392,7 +398,7 @@ func RemoveExpiredCertificates(
 	ctx context.Context,
 ) error {
 
-	certificatesToRemove := certificatesToRemovePool.Get().(map[bitstring.RawBitStringPair]([]crypto.SHA256Hash))
+	certificatesToRemove := certificatesToRemovePool.Get().(map[bitstring.RawBitStringPair]([][]byte))
 	var err error
 
 	defer func() {

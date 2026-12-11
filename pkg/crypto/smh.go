@@ -3,6 +3,7 @@ package crypto
 import (
 	"crypto/ecdsa"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/binary"
 	"fmt"
@@ -21,8 +22,17 @@ type CTLogServer struct {
 	SignedTreeHead []byte
 }
 
+// the format of the map: 2 = typed entries in the nodes (see entry.go) and map
+// heads signed over the SHA-256 of their bytes. Version 1 (no field) signed the
+// raw bytes, of which ECDSA on P-256 only uses the first 32: the root hash, so
+// the timestamp wasn't covered by the signature
+const MapHeadVersion uint32 = 2
+
 // the map head
 type MapHead struct {
+	// the format of the map, MapHeadVersion
+	Version uint32
+
 	// the root hash of the tree
 	RootHash SHA256Hash
 
@@ -43,7 +53,8 @@ type SignedMapHead struct {
 
 // returns the bytes to be signed
 func (smh *MapHead) TBSBytes() []byte {
-	tbsBytes := smh.RootHash[:]
+	tbsBytes := binary.BigEndian.AppendUint32(nil, smh.Version)
+	tbsBytes = append(tbsBytes, smh.RootHash[:]...)
 
 	timestampBytes := make([]byte, 8)
 	binary.BigEndian.PutUint64(timestampBytes, smh.Timestamp)
@@ -57,9 +68,11 @@ func (smh *MapHead) TBSBytes() []byte {
 	return tbsBytes
 }
 
-// signs the SMH
+// signs the SMH: ECDSA over the SHA-256 of TBSBytes (ecdsa.SignASN1 expects a
+// digest and would truncate longer input), so every field is covered
 func (smh *SignedMapHead) Sign(privateKey *ecdsa.PrivateKey) error {
-	signature, err := ecdsa.SignASN1(rand.Reader, privateKey, smh.TBSBytes())
+	digest := sha256.Sum256(smh.TBSBytes())
+	signature, err := ecdsa.SignASN1(rand.Reader, privateKey, digest[:])
 
 	if err != nil {
 		return err
@@ -70,9 +83,11 @@ func (smh *SignedMapHead) Sign(privateKey *ecdsa.PrivateKey) error {
 	return nil
 }
 
-// verifies the signature on the SMH using a public key
+// verifies the signature on the SMH using a public key, and that the map is in
+// the format this code understands
 func (smh *SignedMapHead) Verify(publicKey *ecdsa.PublicKey) bool {
-	return ecdsa.VerifyASN1(publicKey, smh.TBSBytes(), smh.Signature)
+	digest := sha256.Sum256(smh.TBSBytes())
+	return smh.Version == MapHeadVersion && ecdsa.VerifyASN1(publicKey, digest[:], smh.Signature)
 }
 
 // serializes the SMH
@@ -87,6 +102,7 @@ func (smh *SignedMapHead) Proto() *comm.SignedMapHead {
 	}
 
 	return &comm.SignedMapHead{
+		Version:             smh.Version,
 		RootHash:            smh.RootHash[:],
 		Timestamp:           smh.Timestamp,
 		Signature:           smh.Signature,
@@ -125,6 +141,7 @@ func NewSMHFromCommSMH(smh *comm.SignedMapHead) *SignedMapHead {
 
 	return &SignedMapHead{
 		MapHead: MapHead{
+			Version:             smh.GetVersion(),
 			RootHash:            BytesToHash(smh.RootHash),
 			Timestamp:           smh.Timestamp,
 			CoveredCTLogServers: coveredCTLogServers,

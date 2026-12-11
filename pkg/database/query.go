@@ -165,7 +165,7 @@ func QueryRootHash(
 		crypto.BytesToHashPtr(dbZLeftChildHash),
 		crypto.BytesToHashPtr(dbZRightChildHash),
 
-		crypto.BytesSliceToHashes(dbCertificateHashes.Elements),
+		dbCertificateHashes.Elements,
 	)
 
 	return node.Hash(), nil
@@ -247,7 +247,7 @@ func RowsToNodesAndRootHash(
 			crypto.BytesToHashPtr(dbZLeftChildHash),
 			crypto.BytesToHashPtr(dbZRightChildHash),
 
-			crypto.BytesSliceToHashes(dbCertificateHashes.Elements),
+			dbCertificateHashes.Elements,
 		)
 		// append new instance to the list, will be returned to the client after
 		// some additional processing
@@ -301,11 +301,11 @@ func RowsToNodesAndRootHash(
 			ZBitString:     uint32(node.ZBitString),
 			ZBitStringLen:  uint32(node.ZBitStringLen),
 			// do not fill with default hashes, can be omitted for smaller response sizes
-			XYLeftChildHash:   crypto.HashPtrToBytes(node.XYLeftChildHash(false)),
-			XYRightChildHash:  crypto.HashPtrToBytes(node.XYRightChildHash(false)),
-			ZLeftChildHash:    crypto.HashPtrToBytes(node.ZLeftChildHash(false)),
-			ZRightChildHash:   crypto.HashPtrToBytes(node.ZRightChildHash(false)),
-			CertificateHashes: crypto.HashesToBytesSlice(node.CertificateHashes),
+			XYLeftChildHash:  crypto.HashPtrToBytes(node.XYLeftChildHash(false)),
+			XYRightChildHash: crypto.HashPtrToBytes(node.XYRightChildHash(false)),
+			ZLeftChildHash:   crypto.HashPtrToBytes(node.ZLeftChildHash(false)),
+			ZRightChildHash:  crypto.HashPtrToBytes(node.ZRightChildHash(false)),
+			Entries:          node.Entries,
 		}
 
 		responseNodes[i] = responseNode

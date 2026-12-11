@@ -26,6 +26,14 @@ type ErrorResponse struct {
 type Query struct {
 	XYBitStrings             []bitstring.RawXYBitString
 	MinAltitude, MaxAltitude int16
+
+	// the certificate types (extension names) whose certificates the answer
+	// should include; empty = all. Nodes and entries are complete either way
+	Types []string
+
+	// whether the certificates were asked for (?c); set by QueryMapServer. Then
+	// VerifyResponse requires the certificate of every entry of a requested type
+	IncludeCertificates bool
 }
 
 // generalized approximator interface which allows any 2d geometry to be returned
@@ -145,10 +153,12 @@ func QueryMapServer(
 		}
 	}
 
+	query.IncludeCertificates = includeCertificates
 	request, err := proto.Marshal(&Request{
 		XYBitStrings: queries,
 		MinAltitude:  uint32(query.MinAltitude),
 		MaxAltitude:  uint32(query.MaxAltitude),
+		Types:        query.Types,
 	})
 
 	if err != nil {
@@ -216,10 +226,12 @@ func QueryMapServerSlow(
 		}
 	}
 
+	query.IncludeCertificates = includeCertificates
 	request, err := proto.Marshal(&Request{
 		XYBitStrings: queries,
 		MinAltitude:  uint32(query.MinAltitude),
 		MaxAltitude:  uint32(query.MaxAltitude),
+		Types:        query.Types,
 	})
 
 	if err != nil {
@@ -276,33 +288,42 @@ func QueryMapServerSlow(
 	return response, len(request), len(responseBody), nil
 }
 
+// parses a request: the bit strings, the altitude range and the requested
+// certificate types (empty = all)
 func ParseQuery(
 	query []byte,
-) ([]*XYBitString, uint16, uint16, error) {
+) ([]*XYBitString, uint16, uint16, []string, error) {
 	request := new(Request)
 	err := proto.Unmarshal(query, request)
 	if err != nil {
-		return nil, 0, 0, err
+		return nil, 0, 0, nil, err
 	}
 
 	if request.MaxAltitude > uint32(bitstring.C_Z) || request.MinAltitude > uint32(bitstring.C_Z) {
-		return nil, 0, 0, fmt.Errorf("altitude values cannot be greater than %d", bitstring.C_Z)
+		return nil, 0, 0, nil, fmt.Errorf("altitude values cannot be greater than %d", bitstring.C_Z)
 	}
 
 	requestBitStringPairs := request.GetXYBitStrings()
 
 	if len(requestBitStringPairs) == 0 {
-		return nil, 0, 0, fmt.Errorf("requested no xy bit string pairs")
+		return nil, 0, 0, nil, fmt.Errorf("requested no xy bit string pairs")
 	}
 
 	for i, requestBitStringPairs := range requestBitStringPairs {
 		if requestBitStringPairs.XYBitStringLen > 51 {
-			return nil, 0, 0, fmt.Errorf("bit string length of at index %d is %d which is > 51", i, requestBitStringPairs.XYBitStringLen)
+			return nil, 0, 0, nil, fmt.Errorf("bit string length of at index %d is %d which is > 51", i, requestBitStringPairs.XYBitStringLen)
+		}
+	}
+
+	// an entry stores a type's length in one byte (see crypto.NewEntry)
+	for _, t := range request.GetTypes() {
+		if len(t) > 255 {
+			return nil, 0, 0, nil, fmt.Errorf("requested type longer than 255 bytes")
 		}
 	}
 
 	var minAltitude uint16 = uint16(request.MinAltitude)
 	var maxAltitude uint16 = uint16(request.MaxAltitude)
 
-	return requestBitStringPairs, minAltitude, maxAltitude, nil
+	return requestBitStringPairs, minAltitude, maxAltitude, request.GetTypes(), nil
 }

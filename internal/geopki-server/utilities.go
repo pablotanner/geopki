@@ -35,6 +35,7 @@ func CreateNewSMH(
 	// create new SMH *WITHOUT* signature
 	smh := &crypto.SignedMapHead{
 		MapHead: crypto.MapHead{
+			Version:   crypto.MapHeadVersion,
 			RootHash:  rootHash,
 			Timestamp: uint64(t.UnixNano()),
 			// TODO: set the set of covered log servers for instance by storing that in the db and retrieving it here

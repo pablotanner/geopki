@@ -22,8 +22,8 @@ type Node struct {
 	// can be nil when sent as a response or when it is equal to the default hash
 	xyLeftChildHash, xyRightChildHash, zLeftChildHash, zRightChildHash *SHA256Hash
 
-	// the certificate hashes associated with the SMT node
-	CertificateHashes []SHA256Hash
+	// the entries of the certificates associated with the SMT node (see NewEntry)
+	Entries [][]byte
 }
 
 // initializes a new SMT node
@@ -35,7 +35,7 @@ func NewNode(
 	ZBitStringLen uint8,
 
 	xyLeftChildHash, xyRightChildHash, zLeftChildHash, zRightChildHash *SHA256Hash,
-	certificateHashes []SHA256Hash,
+	entries [][]byte,
 ) *Node {
 
 	return &Node{
@@ -55,7 +55,7 @@ func NewNode(
 		zLeftChildHash:   zLeftChildHash,
 		zRightChildHash:  zRightChildHash,
 
-		CertificateHashes: certificateHashes,
+		Entries: entries,
 	}
 }
 
@@ -266,23 +266,22 @@ func (node *Node) ClearZRightChild() {
 	node.zRightChildHash = nil
 }
 
-func (node *Node) SortedCertificateHashes() []SHA256Hash {
-	hashes := node.CertificateHashes
+// the node's entries, sorted bytewise (as Postgres sorts bytea in smt_hash)
+func (node *Node) SortedEntries() [][]byte {
+	entries := node.Entries
 
-	sort.Slice(hashes, func(i, j int) bool {
-		return bytes.Compare(hashes[i][:], hashes[j][:]) <= 0
+	sort.Slice(entries, func(i, j int) bool {
+		return bytes.Compare(entries[i], entries[j]) < 0
 	})
 
-	return hashes
+	return entries
 }
 
-// returns the sorted and concatenated certificate hashes
-func (node *Node) ConcatenatedCertificateHashes() []byte {
-	hashes := node.SortedCertificateHashes()
-
+// returns the sorted and concatenated entries
+func (node *Node) ConcatenatedEntries() []byte {
 	concatenatedBytes := []byte{}
-	for _, certificateHash := range hashes {
-		concatenatedBytes = append(concatenatedBytes, certificateHash[:]...)
+	for _, entry := range node.SortedEntries() {
+		concatenatedBytes = append(concatenatedBytes, entry...)
 	}
 
 	return concatenatedBytes
@@ -300,9 +299,10 @@ func (node *Node) Hash() SHA256Hash {
 		// hash of a leaf
 		hash := sha256.Sum256(
 			append(
-				// prepend 0x00
-				[]byte{0x00},
-				node.ConcatenatedCertificateHashes()...,
+				// prepend 0x02 (map version 2, typed entries; version 1 used 0x00
+				// over plain hashes, so no node of one can hash like one of the other)
+				[]byte{0x02},
+				node.ConcatenatedEntries()...,
 			),
 		)
 
@@ -311,8 +311,8 @@ func (node *Node) Hash() SHA256Hash {
 
 	// handle default case of intermediate nodes
 
-	// prepend 0x01
-	bytes := []byte{0x01}
+	// prepend 0x03 (version 1: 0x01)
+	bytes := []byte{0x03}
 	// append all child hashes or DEFAULT_HASH if one of them is nil
 	bytes = append(bytes, node.XYLeftChildHash(true)[:]...)
 	bytes = append(bytes, node.XYRightChildHash(true)[:]...)
@@ -320,11 +320,11 @@ func (node *Node) Hash() SHA256Hash {
 	bytes = append(bytes, node.ZRightChildHash(true)[:]...)
 
 	// hash of an intermediate node
-	if len(node.CertificateHashes) == 0 {
+	if len(node.Entries) == 0 {
 		hash := sha256.Sum256(bytes)
 		return hash
 	} else {
-		certificateHash := sha256.Sum256(node.ConcatenatedCertificateHashes())
+		certificateHash := sha256.Sum256(node.ConcatenatedEntries())
 
 		hash := sha256.Sum256(
 			append(

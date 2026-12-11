@@ -74,7 +74,7 @@ func VerifyResponse(response *comm.Response, query *comm.Query, publicKey *ecdsa
 			BytesToHashPtr(n.GetXYRightChildHash()),
 			BytesToHashPtr(n.GetZLeftChildHash()),
 			BytesToHashPtr(n.GetZRightChildHash()),
-			BytesSliceToHashes(n.GetCertificateHashes()),
+			n.GetEntries(),
 		)
 
 		_, ok := bitStringMap[node.RawBitStringPair]
@@ -193,23 +193,56 @@ func VerifyResponse(response *comm.Response, query *comm.Query, publicKey *ecdsa
 		}
 	}
 
-	// verify that all received certificate's hash is in one of the nodes
-
-	// first compute the set of all certificate hashes
-	// unfortunately in string form since []byte is not comparable
+	// the tree is verified: its entries are exactly the certificates of the
+	// queried area, each listed under its types. Collect them, by hash
+	// (unfortunately in string form since []byte is not comparable)
 	certificateStringHashes := mapset.NewThreadUnsafeSet[string]()
+	listedTypes := make(map[string]mapset.Set[string])
+	required := mapset.NewThreadUnsafeSet[string]()
+	requested := mapset.NewThreadUnsafeSet[string](query.Types...)
 	for _, node := range ns {
-		for _, certificateHash := range node.CertificateHashes {
-			certificateStringHashes.Add(base64.RawURLEncoding.EncodeToString(certificateHash))
+		for _, entry := range node.GetEntries() {
+			certificateType, certificateHash, err := ParseEntry(entry)
+			if err != nil {
+				return nil, fmt.Errorf("received invalid entry: %v", err)
+			}
+			hashString := base64.RawURLEncoding.EncodeToString(certificateHash[:])
+			certificateStringHashes.Add(hashString)
+			if listedTypes[hashString] == nil {
+				listedTypes[hashString] = mapset.NewThreadUnsafeSet[string]()
+			}
+			listedTypes[hashString].Add(certificateType)
+			if requested.Cardinality() == 0 || requested.Contains(certificateType) {
+				required.Add(hashString)
+			}
 		}
 	}
 
+	// every received certificate must be listed, under exactly its own types:
+	// a server can't relabel a certificate it delivers
+	delivered := mapset.NewThreadUnsafeSet[string]()
 	for _, certificate := range response.GetCertificates() {
 		hash := sha256.Sum256(certificate)
 		hashString := base64.RawURLEncoding.EncodeToString(hash[:])
 
-		if !certificateStringHashes.Contains(hashString) {
+		types, ok := listedTypes[hashString]
+		if !ok {
 			return nil, fmt.Errorf("certificate with hash '%s' is part of the response but is not contained in any node", hashString)
+		}
+		parsed, err := UnmarshalGeoCertificate(certificate)
+		if err != nil {
+			return nil, fmt.Errorf("certificate with hash '%s' can't be parsed: %v", hashString, err)
+		}
+		if !mapset.NewThreadUnsafeSet[string](parsed.Types()...).Equal(types) {
+			return nil, fmt.Errorf("certificate with hash '%s' is listed under types %v but has %v", hashString, types.ToSlice(), parsed.Types())
+		}
+		delivered.Add(hashString)
+	}
+
+	// and when certificates were asked for, none of a requested type may be missing
+	if query.IncludeCertificates {
+		if missing := required.Difference(delivered); missing.Cardinality() > 0 {
+			return nil, fmt.Errorf("response withheld %d certificate(s) of a requested type", missing.Cardinality())
 		}
 	}
 

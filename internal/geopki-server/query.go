@@ -25,7 +25,7 @@ func (env *EndpointHandlerEnv) postQuery(ctx *fasthttp.RequestCtx) {
 	includeCertificates := ctx.QueryArgs().Has("c")
 
 	// read request body
-	requestBitStringPairs, minAltitude, maxAltitude, err := comm.ParseQuery(ctx.Request.Body())
+	requestBitStringPairs, minAltitude, maxAltitude, types, err := comm.ParseQuery(ctx.Request.Body())
 	if err != nil {
 		errorHandler(ctx, fasthttp.StatusBadRequest, err.Error())
 		return
@@ -62,11 +62,22 @@ func (env *EndpointHandlerEnv) postQuery(ctx *fasthttp.RequestCtx) {
 	var certificates [][]byte
 	if includeCertificates {
 
-		// create set of all certificate
+		// the certificates of the requested types (all if none were named); the
+		// nodes and their entries are sent in full either way, so the client can
+		// still verify that nothing of a requested type is missing
+		wanted := mapset.NewThreadUnsafeSet[string](types...)
 		certificateStringHashes := mapset.NewThreadUnsafeSet[string]()
 		for _, n := range nodes {
-			for _, certificateHash := range n.CertificateHashes {
-				certificateStringHashes.Add(base64.RawURLEncoding.EncodeToString(certificateHash))
+			for _, entry := range n.Entries {
+				certificateType, certificateHash, err := crypto.ParseEntry(entry)
+				if err != nil {
+					fmt.Fprintf(os.Stderr, "invalid entry in the tree: %v\n", err)
+					errorHandler(ctx, fasthttp.StatusInternalServerError, "invalid entry in the tree")
+					return
+				}
+				if wanted.Cardinality() == 0 || wanted.Contains(certificateType) {
+					certificateStringHashes.Add(base64.RawURLEncoding.EncodeToString(certificateHash[:]))
+				}
 			}
 		}
 

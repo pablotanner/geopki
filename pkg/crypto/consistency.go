@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/ecdsa"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/binary"
 	"fmt"
 	"geopki/pkg/comm"
@@ -55,9 +56,11 @@ func (smh *ConsistencyHead) TBSBytes() []byte {
 	return bytes
 }
 
-// signs the SCH, overrides the Signature field
+// signs the SCH, overrides the Signature field: ECDSA over the SHA-256 of
+// TBSBytes, so the timestamp and size are covered too (see MapHeadVersion)
 func (smh *SignedConsistencyHead) Sign(privateKey *ecdsa.PrivateKey) error {
-	signature, err := ecdsa.SignASN1(rand.Reader, privateKey, smh.TBSBytes())
+	digest := sha256.Sum256(smh.TBSBytes())
+	signature, err := ecdsa.SignASN1(rand.Reader, privateKey, digest[:])
 
 	if err != nil {
 		return err
@@ -70,7 +73,8 @@ func (smh *SignedConsistencyHead) Sign(privateKey *ecdsa.PrivateKey) error {
 
 // verifies the Singature field against the TBSBytes
 func (sch *SignedConsistencyHead) Verify(publicKey *ecdsa.PublicKey) bool {
-	return ecdsa.VerifyASN1(publicKey, sch.TBSBytes(), sch.Signature)
+	digest := sha256.Sum256(sch.TBSBytes())
+	return ecdsa.VerifyASN1(publicKey, digest[:], sch.Signature)
 }
 
 // creates a protobuf message based on the SCH
