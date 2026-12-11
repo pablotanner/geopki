@@ -211,6 +211,7 @@ func (r *CertificateRow) Certificate() (*crypto.GeoCertificate, error) {
 
 	// finally, create a geo cert instance using the values from above
 	cert := crypto.GeoCertificate{
+		Version:       crypto.CertificateVersion,
 		CertificateId: *r.Certificate_id,
 		Areas:         areas,
 		AreasAltitude: listOfAltitudes,
@@ -561,10 +562,10 @@ func nodeWriter(
 		// keep track of the current file's size
 		size += n
 
-		// transform the array of certifcate hashes into a postgres-compatible format
-		certificateHashes := make([]string, len(node.CertificateHashes))
-		for i, certificateHash := range node.SortedCertificateHashes() {
-			certificateHashes[i] = encodeHashForDatabase(&certificateHash)
+		// transform the array of entries (type | certificate hash) into a postgres-compatible format
+		certificateHashes := make([]string, len(node.Entries))
+		for i, entry := range node.SortedEntries() {
+			certificateHashes[i] = fmt.Sprintf("E'\\\\x%s'", hex.EncodeToString(entry))
 		}
 		certificateHashArray := "ARRAY[" + strings.Join(certificateHashes, ",") + "]::bytea[]"
 
@@ -934,8 +935,8 @@ func main() {
 			node, ok := bitstringPairToNode[*bitstringPair]
 
 			if ok {
-				// if this SMT node already exists, append the certificate hashes
-				node.CertificateHashes = append(node.CertificateHashes, certificate.Hash())
+				// if this SMT node already exists, append the certificate's entries
+				node.Entries = append(node.Entries, certificate.Entries()...)
 			} else {
 				// otherwise create a new SMT node
 				bitstringPairToNode[*bitstringPair] = crypto.NewNode(
@@ -944,7 +945,7 @@ func main() {
 					bitstringPair.ZBitString,
 					bitstringPair.ZBitStringLen,
 					nil, nil, nil, nil,
-					[]crypto.SHA256Hash{certificate.Hash()},
+					certificate.Entries(),
 				)
 			}
 

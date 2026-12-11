@@ -1,5 +1,6 @@
 [
   {
+    "version": 1,
     "certificate_id": "corp-staff-1",
     "domain": "corp.example",
     "areas": [

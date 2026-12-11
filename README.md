@@ -205,6 +205,7 @@ A GeoCertificate is JSON (`pkg/crypto/certificate.go`). Its core binds a `domain
 
 ```json
 {
+  "version": 1,
   "certificate_id": "shop-42",
   "domain": "shop.example",
   "areas": [{ "type": "MultiPolygon", "coordinates": [[[[8.54, 47.37], [8.55, 47.37], [8.55, 47.38], [8.54, 47.38], [8.54, 47.37]]], []] }],
@@ -214,6 +215,7 @@ A GeoCertificate is JSON (`pkg/crypto/certificate.go`). Its core binds a `domain
 }
 ```
 
+- `version` is the core certificate format's version (`crypto.CertificateVersion`, currently `1`). Required; the server rejects any other value on insert, and a client that doesn't know the version treats the certificate as unreadable. It versions the core fields only, independently of each extension's own `version`.
 - `coordinates` is `[exteriorRings, interiorRings]`, each ring counter-clockwise and closed, with points as `[longitude, latitude]`.
 - `areas_altitude` has one `[min, max]` range per area, in metres.
 - `not_valid_before` is optional.

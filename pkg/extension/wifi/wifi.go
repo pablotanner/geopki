@@ -12,8 +12,8 @@ import (
 	"fmt"
 	"io"
 	"strings"
-	"unicode"
 
+	"geopki/pkg/crypto"
 	"geopki/pkg/extension"
 )
 
@@ -123,7 +123,7 @@ func Parse(raw json.RawMessage) (*WiFi, error) {
 	// encoding/json matches keys case-insensitively and keeps the last of
 	// duplicate keys, but clients may not: reject both, so every reader sees
 	// the same certificate
-	if err := checkKeys(raw); err != nil {
+	if err := crypto.CheckKeys(raw); err != nil {
 		return nil, err
 	}
 
@@ -277,75 +277,4 @@ func checkHashes(field string, hashes []string) error {
 		}
 	}
 	return nil
-}
-
-// checkKeys rejects duplicate keys and keys that aren't lowercase snake_case
-// anywhere in raw. Together with DisallowUnknownFields, which rejects names
-// the format doesn't have, only exact keys remain.
-func checkKeys(raw json.RawMessage) error {
-	decoder := json.NewDecoder(bytes.NewReader(raw))
-	decoder.UseNumber()
-	return walk(decoder, "")
-}
-
-// walk consumes one JSON value from decoder; path is where it is, for errors.
-func walk(decoder *json.Decoder, path string) error {
-	token, err := decoder.Token()
-	if err != nil {
-		return err
-	}
-	delim, ok := token.(json.Delim)
-	if !ok {
-		return nil
-	}
-
-	switch delim {
-	case '{':
-		seen := map[string]bool{}
-		for decoder.More() {
-			keyToken, err := decoder.Token()
-			if err != nil {
-				return err
-			}
-			key := keyToken.(string)
-			if seen[key] {
-				return fmt.Errorf("duplicate key %q at %s", key, pathOrRoot(path))
-			}
-			seen[key] = true
-			if !isSnakeCase(key) {
-				return fmt.Errorf("key %q at %s is not lowercase snake_case", key, pathOrRoot(path))
-			}
-			if err := walk(decoder, path+"."+key); err != nil {
-				return err
-			}
-		}
-	case '[':
-		for i := 0; decoder.More(); i++ {
-			if err := walk(decoder, fmt.Sprintf("%s[%d]", path, i)); err != nil {
-				return err
-			}
-		}
-	}
-	// the closing delimiter
-	_, err = decoder.Token()
-	return err
-}
-
-func isSnakeCase(key string) bool {
-	if key == "" {
-		return false
-	}
-	for _, r := range key {
-		if !(unicode.IsLower(r) || unicode.IsDigit(r) || r == '_') || r > unicode.MaxASCII {
-			return false
-		}
-	}
-	return true
-}
-
-func pathOrRoot(path string) string {
-	if path == "" {
-		return "the top level"
-	}
-	return strings.TrimPrefix(path, ".")
 }

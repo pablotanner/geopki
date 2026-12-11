@@ -1,5 +1,6 @@
 [
   {
+    "version": 1,
     "certificate_id": "library-roaming-1",
     "domain": "library.example",
     "areas": [

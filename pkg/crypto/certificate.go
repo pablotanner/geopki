@@ -84,6 +84,13 @@ func (area *GeoCertArea) Loops() ([]*s2.Loop, error) {
 	return loops, nil
 }
 
+// CertificateVersion is the version of the core certificate format in this
+// package. It versions the core fields below, independently of any extension's
+// own version (see e.g. pkg/extension/wifi). A certificate declares it in the
+// `version` field; the server rejects any other value on insert, and a client
+// that doesn't know the version treats the certificate as unreadable.
+const CertificateVersion = 1
+
 // this is a mock certificate format until proper x509 extensions are defined
 //
 // The core fields bind a domain to areas. Everything a particular kind of
@@ -94,6 +101,9 @@ func (area *GeoCertArea) Loops() ([]*s2.Loop, error) {
 // (that no certificate was withheld). Each client then uses the extensions it understands
 // and is interested in. See pkg/extension
 type GeoCertificate struct {
+	// format version of the core certificate, see CertificateVersion
+	Version int `json:"version"`
+
 	CertificateId string `json:"certificate_id"`
 	Domain        string `json:"domain"`
 
@@ -135,8 +145,16 @@ func UnmarshalGeoCertificate(marshaledCertificate []byte) (*GeoCertificate, erro
 
 // checks the fields every certificate needs before it can be indexed
 func (cert *GeoCertificate) CheckStructure() error {
+	if cert.MarshaledCert != nil {
+		if err := checkCoreKeys(cert.MarshaledCert); err != nil {
+			return fmt.Errorf("certificate %s: %v", cert.CertificateId, err)
+		}
+	}
 	if cert.CertificateId == "" {
 		return fmt.Errorf("certificate_id is missing")
+	}
+	if cert.Domain == "" {
+		return fmt.Errorf("certificate %s: domain is missing", cert.CertificateId)
 	}
 	if cert.NotValidAfter == "" {
 		return fmt.Errorf("certificate %s: not_valid_after is missing", cert.CertificateId)
@@ -149,6 +167,21 @@ func (cert *GeoCertificate) CheckStructure() error {
 		return fmt.Errorf(
 			"certificate %s: %d areas but %d altitude ranges",
 			cert.CertificateId, len(cert.Areas), len(cert.AreasAltitude),
+		)
+	}
+	// an extension's name is its type in the tree, where an entry stores its
+	// length in one byte (see NewEntry), and the empty type means no extension
+	for name := range cert.Extensions {
+		if name == "" || len(name) > 255 {
+			return fmt.Errorf("certificate %s: extension name must have 1 to 255 bytes", cert.CertificateId)
+		}
+	}
+	// checked last, so a certificate's other structural problems are reported
+	// first; a well-formed certificate of an unknown version is unreadable
+	if cert.Version != CertificateVersion {
+		return fmt.Errorf(
+			"certificate %s: unsupported version %d, expected %d",
+			cert.CertificateId, cert.Version, CertificateVersion,
 		)
 	}
 	return nil

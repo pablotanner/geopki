@@ -1,5 +1,6 @@
 [
   {
+    "version": 1,
     "certificate_id": "cafe-wifi-1",
     "domain": "cafe.example",
     "areas": [

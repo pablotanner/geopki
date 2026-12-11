@@ -7,7 +7,7 @@ import (
 	"testing"
 )
 
-const certificateWithExtension = `{"certificate_id":"c1","domain":"example.com",
+const certificateWithExtension = `{"version":1,"certificate_id":"c1","domain":"example.com",
   "areas":[{"type":"MultiPolygon","coordinates":[[[[8.5,47.3],[8.6,47.3],[8.6,47.4],[8.5,47.4],[8.5,47.3]]],[]]}],
   "areas_altitude":[[0,500]],"not_valid_after":"2030-01-01T00:00:00Z",
   "critical":["shop"],"extensions":{"shop":{"opening_hours":"Mo-Fr 09:00-18:00","unknown_to_geopki":true}}}`
@@ -36,11 +36,13 @@ func TestUnmarshalKeepsTheSubmittedBytes(t *testing.T) {
 	}
 }
 
-// A certificate in the original format, without the new optional fields,
-// still parses, and marshaling the struct adds none of them: the hashes of
-// existing datasets (e.g. db-address-exporter's) don't change.
+// A certificate with only the required core fields marshals with none of the
+// optional ones (not_valid_before, critical, extensions), so a plain
+// certificate (e.g. db-address-exporter's) stays compact. It does carry the
+// mandatory core version.
 func TestCertificateWithoutExtensionsIsUnchanged(t *testing.T) {
 	original := &GeoCertificate{
+		Version:       CertificateVersion,
 		CertificateId: "c2",
 		Domain:        "example.com",
 		Areas:         []GeoCertArea{{Type: "MultiPolygon"}},
@@ -51,6 +53,9 @@ func TestCertificateWithoutExtensionsIsUnchanged(t *testing.T) {
 	marshaled, err := json.Marshal(original)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if !strings.Contains(string(marshaled), `"version":1`) {
+		t.Errorf("mandatory core version missing from %s", marshaled)
 	}
 	for _, field := range []string{"not_valid_before", "critical", "extensions"} {
 		if strings.Contains(string(marshaled), field) {
@@ -70,7 +75,9 @@ func TestCertificateWithoutExtensionsIsUnchanged(t *testing.T) {
 func TestCheckStructure(t *testing.T) {
 	valid := func() *GeoCertificate {
 		return &GeoCertificate{
+			Version:       CertificateVersion,
 			CertificateId: "c3",
+			Domain:        "example.com",
 			Areas:         []GeoCertArea{{Type: "MultiPolygon"}, {Type: "MultiPolygon"}},
 			AreasAltitude: [][2]float64{{0, 100}, {0, 200}},
 			NotValidAfter: "2030-01-01T00:00:00Z",
@@ -82,7 +89,14 @@ func TestCheckStructure(t *testing.T) {
 	}
 
 	cases := map[string]func(*GeoCertificate){
-		"no id":                       func(c *GeoCertificate) { c.CertificateId = "" },
+		"no id":                func(c *GeoCertificate) { c.CertificateId = "" },
+		"wrong version":        func(c *GeoCertificate) { c.Version = CertificateVersion + 1 },
+		"missing version":      func(c *GeoCertificate) { c.Version = 0 },
+		"no domain":            func(c *GeoCertificate) { c.Domain = "" },
+		"empty extension name": func(c *GeoCertificate) { c.Extensions = map[string]json.RawMessage{"": nil} },
+		"extension name too long": func(c *GeoCertificate) {
+			c.Extensions = map[string]json.RawMessage{strings.Repeat("a", 256): nil}
+		},
 		"no expiry":                   func(c *GeoCertificate) { c.NotValidAfter = "" },
 		"no areas":                    func(c *GeoCertificate) { c.Areas, c.AreasAltitude = nil, nil },
 		"altitudes don't match areas": func(c *GeoCertificate) { c.AreasAltitude = c.AreasAltitude[:1] },
