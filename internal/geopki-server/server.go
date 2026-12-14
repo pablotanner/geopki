@@ -16,6 +16,7 @@ func (env *EndpointHandlerEnv) newRequestHandler(
 	// compress query answers for clients that support it
 	postQuery := compressedProtobuf(env.postQuery)
 	getCertificates := compressedProtobuf(env.getCertificates)
+	getNamed := compressedProtobuf(env.getNamed)
 
 	return func(ctx *fasthttp.RequestCtx) {
 		if ctx.IsOptions() {
@@ -102,6 +103,13 @@ func (env *EndpointHandlerEnv) newRequestHandler(
 			}
 			notFoundHandler(ctx)
 
+		case "/v1/named":
+			if ctx.IsPost() {
+				env.postNamed(ctx)
+				return
+			}
+			notFoundHandler(ctx)
+
 		case "/v1/release":
 			if ctx.IsPost() {
 				env.postRelaseNewVersion(ctx)
@@ -129,6 +137,10 @@ func (env *EndpointHandlerEnv) newRequestHandler(
 
 		default:
 			p := string(ctx.Path())
+			if strings.HasPrefix(p, "/v1/named/") && ctx.IsGet() {
+				getNamed(ctx)
+				return
+			}
 			if strings.HasPrefix(p, "/demo/") && ctx.IsGet() {
 				// strip /demo
 				ctx.URI().SetPath(string(ctx.Path()[6:]))

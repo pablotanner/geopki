@@ -16,6 +16,7 @@ import (
 
 	server "geopki/internal/geopki-server"
 	"geopki/pkg/crypto"
+	"geopki/pkg/named"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -34,6 +35,9 @@ func main() {
 	var trillianAddress string
 	// CLI argument: the trillian tree id used for the consistency tree
 	var consistencyLogId int64
+
+	// CLI argument: the file listing the registration authorities accredited for named records
+	var authoritiesPath string
 
 	// optional ENV variable: the base64 encoded private key used to sign statements
 	var privateKeyBase64 string
@@ -56,6 +60,7 @@ func main() {
 	// for development, docker setup described at https://github.com/google/trillian/tree/v1.5.2/examples/deployment works well
 	flag.StringVar(&trillianAddress, "trillian-address", "localhost:8090", "The address of the trillian server serving the consistency tree")
 	flag.Int64Var(&consistencyLogId, "clog-id", 1, "The log id of the consistency tree on the trillian server")
+	flag.StringVar(&authoritiesPath, "authorities", "", "JSON file of the registration authorities accredited for named records (see pkg/named); none if empty")
 	flag.Parse()
 
 	// setup an empty context
@@ -151,6 +156,21 @@ func main() {
 	// close the database connection when terminating
 	defer dbPool.Close()
 
+	// the authorities that may submit named records
+	authorities, err := named.LoadAuthorities(authoritiesPath)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "unable to load the named record authorities: %v\n", err)
+		os.Exit(20)
+	}
+	fmt.Printf("%d authorities accredited for named records\n", len(authorities))
+
+	// the named tree of the current map version
+	namedSnapshot, err := server.LoadNamedSnapshot(dbPool, ctx)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "%v\n", err)
+		os.Exit(21)
+	}
+
 	// ensure the existence of a consistency tree service
 	consistencyClient, err := crypto.NewConsistencyTreeClient(trillianAddress, consistencyLogId, privateKey, server.MAXIMUM_MERGE_DELAY)
 	if err != nil {
@@ -183,8 +203,8 @@ func main() {
 			os.Exit(12)
 		}
 
-		// create a new SMH based on the current root hash
-		smh, err := server.CreateNewSMH(time.Now(), tx, privateKey, context.Background())
+		// create a new SMH based on the current root hashes
+		smh, err := server.CreateNewSMH(time.Now(), tx, privateKey, namedSnapshot.Tree.Root(), context.Background())
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "unable to create new SMH: %v\n", err)
 			os.Exit(13)
@@ -213,9 +233,42 @@ func main() {
 	}
 
 	// ensure the current SMH matches the current key
-	if !smh.Verify(&privateKey.PublicKey) {
+	if !smh.VerifySignature(&privateKey.PublicKey) {
 		fmt.Fprintf(os.Stderr, "cannot verify the signature on the latest SMH, did the private key change?\n")
 		os.Exit(17)
+	}
+
+	// a head of an older map version (this server's own, as its signature
+	// shows): sign the same geographic tree in the current format, with the
+	// named tree, and append it to the log
+	if smh.Version != crypto.MapHeadVersion {
+		fmt.Printf("The latest SMH has map version %d, appending one of version %d\n", smh.Version, crypto.MapHeadVersion)
+
+		tx, err := dbPool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.Serializable})
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "unable to start transaction: %v\n", err)
+			os.Exit(12)
+		}
+		smh, err = server.CreateNewSMH(time.Now(), tx, privateKey, namedSnapshot.Tree.Root(), ctx)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "unable to create new SMH: %v\n", err)
+			os.Exit(13)
+		}
+		if err := tx.Commit(ctx); err != nil {
+			fmt.Fprintf(os.Stderr, "unable to commit transaction: %v\n", err)
+			os.Exit(14)
+		}
+		sch, err = consistencyClient.AppendSignedMapHead(ctx, smh)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "unable to append new SMH: %v\n", err)
+			os.Exit(15)
+		}
+	}
+
+	// the named records in the database must be those the head signed
+	if smh.NamedRootHash != namedSnapshot.Tree.Root() {
+		fmt.Fprintf(os.Stderr, "the released named records in the database don't match the latest SMH\n")
+		os.Exit(22)
 	}
 
 	// cache the inclusion proof for the current SMH
@@ -239,12 +292,14 @@ func main() {
 		DbPool:                      dbPool,
 		PrivateKey:                  privateKey,
 		CertificateInsertionKeyHash: certificateInsertionKeyHash[:],
+		Authorities:                 authorities,
 
 		ConsistencyClient: consistencyClient,
 
 		CurrentSignedMapHead:         smh.Proto(),
 		CurrentSignedConsistencyHead: sch.Proto(),
 		SchInclusionProof:            inclusionProof,
+		Named:                        namedSnapshot,
 	}
 
 	server.StartServer(env, listenAddress, listenPort)

@@ -217,8 +217,25 @@ func (env *EndpointHandlerEnv) postRelaseNewVersion(ctx *fasthttp.RequestCtx) {
 
 	fmt.Printf("Preparing table for new insertions took %f minutes.\n", time.Since(start).Minutes())
 
-	// create new SMH based on the new 'nodes' table
-	smh, err := CreateNewSMH(t, tx, env.PrivateKey, ctx)
+	// the pending named records join the tree, and expired ones leave it
+	start = time.Now()
+	err = database.ReleaseNamedRecords(t, tx, ctx)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "releasing named records failed: %v\n", err)
+		errorHandler(ctx, fasthttp.StatusInternalServerError, "releasing named records failed")
+		return
+	}
+	named, err := LoadNamedSnapshot(tx, ctx)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "building the named tree failed: %v\n", err)
+		errorHandler(ctx, fasthttp.StatusInternalServerError, "building the named tree failed")
+		return
+	}
+
+	fmt.Printf("Building the named tree (%d names) took %f minutes.\n", named.Tree.Size(), time.Since(start).Minutes())
+
+	// create new SMH based on the new 'nodes' table and the named tree
+	smh, err := CreateNewSMH(t, tx, env.PrivateKey, named.Tree.Root(), ctx)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "updating SMH failed: %v\n", err)
 		errorHandler(ctx, fasthttp.StatusInternalServerError, "updating SMH failed")
@@ -236,6 +253,8 @@ func (env *EndpointHandlerEnv) postRelaseNewVersion(ctx *fasthttp.RequestCtx) {
 		errorHandler(ctx, fasthttp.StatusInternalServerError, "commiting transaction failed")
 		return
 	}
+
+	env.Named = named
 
 	// update sch if transaction committed, we already acquired the lock
 	// and can now create a new sch and update the shared data

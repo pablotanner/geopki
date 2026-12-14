@@ -15,11 +15,13 @@ import (
 	"google.golang.org/protobuf/proto"
 )
 
-// creates a new SMH by querying the db and signing the root hash
+// creates a new SMH by querying the db for the geographic root hash and
+// signing it together with the named tree's root
 func CreateNewSMH(
 	t time.Time,
 	tx pgx.Tx,
 	privateKey *ecdsa.PrivateKey,
+	namedRootHash crypto.SHA256Hash,
 	ctx context.Context,
 ) (
 	*crypto.SignedMapHead,
@@ -35,9 +37,10 @@ func CreateNewSMH(
 	// create new SMH *WITHOUT* signature
 	smh := &crypto.SignedMapHead{
 		MapHead: crypto.MapHead{
-			Version:   crypto.MapHeadVersion,
-			RootHash:  rootHash,
-			Timestamp: uint64(t.UnixNano()),
+			Version:       crypto.MapHeadVersion,
+			RootHash:      rootHash,
+			NamedRootHash: namedRootHash,
+			Timestamp:     uint64(t.UnixNano()),
 			// TODO: set the set of covered log servers for instance by storing that in the db and retrieving it here
 			CoveredCTLogServers: []crypto.CTLogServer{},
 		},
