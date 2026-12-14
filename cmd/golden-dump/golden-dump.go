@@ -3,6 +3,9 @@
 // Uses the S2 approximator (same as the wasm client), so no GDAL/cgo needed.
 //
 //   go run ./cmd/golden-dump -address http://localhost:8080 -out golden.json
+//
+// With -named realm/ethz.ch,realm/absent.example it also dumps answers to
+// GET /v1/named/<type>/<name> (map version 3), valid and mutated.
 package main
 
 import (
@@ -81,10 +84,23 @@ type proofVec struct {
 	WithCertificates bool     `json:"withCertificates,omitempty"`
 }
 
+// an answer to GET /v1/named/<type>/<name>, verified for (Type, Name)
+type namedVec struct {
+	Vector      string `json:"name"`
+	Type        string `json:"type"`
+	Name        string `json:"queriedName"`
+	ResponseB64 string `json:"responseB64"`
+	Accept      bool   `json:"accept"`
+	// SHA-256 of each record, base64, sorted; empty for a proof of absence
+	RecordHashes []string `json:"recordHashes,omitempty"`
+	Err          string   `json:"err,omitempty"`
+}
+
 type golden struct {
 	PublicKeyB64 string     `json:"publicKeyB64"`
 	Queries      []queryVec `json:"queries"`
 	Proofs       []proofVec `json:"proofs"`
+	Named        []namedVec `json:"named,omitempty"`
 }
 
 var b64 = base64.StdEncoding.EncodeToString
@@ -264,10 +280,79 @@ var typedMutations = []struct {
 	}},
 }
 
+// full client-side check of a named answer, as for verify
+func verifyNamed(r *comm.NamedResponse, recordType, name string, pk *ecdsa.PublicKey) (bool, []string, string) {
+	records, _, err := crypto.VerifyNamedResponse(r, recordType, name, pk)
+	if err == nil {
+		err = crypto.EnsureNamedConsistency(r, pk)
+	}
+	if err != nil {
+		return false, nil, err.Error()
+	}
+	hs := []string{}
+	for _, record := range records {
+		h := record.Hash()
+		hs = append(hs, b64(h[:]))
+	}
+	sort.Strings(hs)
+	return true, hs, ""
+}
+
+// each returns false if not applicable to this answer
+var namedMutations = []struct {
+	name  string
+	apply func(*comm.NamedResponse) bool
+}{
+	{"smh-named-root-flip", func(r *comm.NamedResponse) bool {
+		return r.SignedMapHead != nil && flip(r.SignedMapHead.NamedRootHash)
+	}},
+	{"smh-sig-flip", func(r *comm.NamedResponse) bool { return r.SignedMapHead != nil && flip(r.SignedMapHead.Signature) }},
+	{"inclusion-proof-flip", func(r *comm.NamedResponse) bool { return flip(r.InclusionProof) }},
+	// withholding: one record left out, or all (a false proof of absence)
+	{"record-drop", func(r *comm.NamedResponse) bool {
+		if len(r.Records) == 0 {
+			return false
+		}
+		r.Records = r.Records[1:]
+		return true
+	}},
+	// a record's bytes changed: the last character of its signature (it ends
+	// in `"}`), so the record still parses
+	{"record-byte-flip", func(r *comm.NamedResponse) bool {
+		if len(r.Records) == 0 || len(r.Records[0]) < 3 {
+			return false
+		}
+		r.Records[0][len(r.Records[0])-3] ^= 0x01
+		return true
+	}},
+	{"sibling-flip", func(r *comm.NamedResponse) bool {
+		return r.Proof != nil && len(r.Proof.Siblings) > 0 && flip(r.Proof.Siblings[0])
+	}},
+	{"sibling-drop", func(r *comm.NamedResponse) bool {
+		if r.Proof == nil || len(r.Proof.Siblings) == 0 {
+			return false
+		}
+		r.Proof.Siblings = r.Proof.Siblings[1:]
+		return true
+	}},
+	// claims a non-empty sibling at the deepest level, where the path has none
+	{"bitmap-flip", func(r *comm.NamedResponse) bool {
+		return r.Proof != nil && flip(r.Proof.Bitmap)
+	}},
+	{"smh-version-2", func(r *comm.NamedResponse) bool {
+		if r.SignedMapHead == nil {
+			return false
+		}
+		r.SignedMapHead.Version = 2
+		return true
+	}},
+}
+
 func main() {
 	addr := flag.String("address", "http://127.0.0.1:1234", "map server address")
 	out := flag.String("out", "golden.json", "output file")
 	pointsFile := flag.String("points", "", "optional JSON file with query points (overrides built-in list)")
+	namedLookups := flag.String("named", "", "comma-separated <type>/<name> lookups to dump (map version 3)")
 	flag.Parse()
 
 	if *pointsFile != "" {
@@ -353,6 +438,57 @@ func main() {
 		}
 	}
 
+	if *namedLookups != "" {
+		var lookups [][2]string
+		for _, lookup := range strings.Split(*namedLookups, ",") {
+			recordType, name, ok := strings.Cut(lookup, "/")
+			if !ok {
+				log.Fatalf("-named: %q is not <type>/<name>", lookup)
+			}
+			lookups = append(lookups, [2]string{recordType, name})
+		}
+
+		addNamed := func(vector string, r *comm.NamedResponse, recordType, name string) {
+			raw, err := proto.MarshalOptions{Deterministic: true}.Marshal(r)
+			if err != nil {
+				log.Fatal(err)
+			}
+			acc, hs, e := verifyNamed(r, recordType, name, pk)
+			g.Named = append(g.Named, namedVec{vector, recordType, name, b64(raw), acc, hs, e})
+		}
+
+		for i, lookup := range lookups {
+			recordType, name := lookup[0], lookup[1]
+			resp, err := http.Get(*addr + "/v1/named/" + recordType + "/" + name)
+			if err != nil {
+				log.Fatal(err)
+			}
+			body, err := io.ReadAll(resp.Body)
+			resp.Body.Close()
+			if err != nil || resp.StatusCode != http.StatusOK {
+				log.Fatalf("named %s/%s: %d %v", recordType, name, resp.StatusCode, err)
+			}
+			r := new(comm.NamedResponse)
+			if err := proto.Unmarshal(body, r); err != nil {
+				log.Fatal(err)
+			}
+
+			prefix := recordType + "/" + name
+			addNamed(prefix+"/valid", r, recordType, name)
+			for _, m := range namedMutations {
+				c := proto.Clone(r).(*comm.NamedResponse)
+				if m.apply(c) {
+					addNamed(prefix+"/"+m.name, c, recordType, name)
+				}
+			}
+			// the answer for one name presented as the answer for another
+			if len(lookups) > 1 {
+				o := lookups[(i+1)%len(lookups)]
+				addNamed(prefix+"/wrong-name", r, o[0], o[1])
+			}
+		}
+	}
+
 	f, err := os.Create(*out)
 	if err != nil {
 		log.Fatal(err)
@@ -375,6 +511,12 @@ func main() {
 			log.Printf("WARNING: %s query set not stable across runs", q.Name)
 		}
 	}
-	log.Printf("%d query vectors, %d proof vectors (%d accept, %d reject) -> %s",
-		len(g.Queries), len(g.Proofs), acc, len(g.Proofs)-acc, *out)
+	namedAcc := 0
+	for _, n := range g.Named {
+		if n.Accept {
+			namedAcc++
+		}
+	}
+	log.Printf("%d query vectors, %d proof vectors (%d accept, %d reject), %d named vectors (%d accept) -> %s",
+		len(g.Queries), len(g.Proofs), acc, len(g.Proofs)-acc, len(g.Named), namedAcc, *out)
 }
