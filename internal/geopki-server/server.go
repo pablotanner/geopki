@@ -132,6 +132,20 @@ func (env *EndpointHandlerEnv) newRequestHandler(
 			}
 			notFoundHandler(ctx)
 
+		case "/v1/admin/named":
+			if ctx.IsGet() {
+				env.getAdminNamed(ctx)
+				return
+			}
+			notFoundHandler(ctx)
+
+		case "/v1/admin/named/remove":
+			if ctx.IsPost() {
+				env.postAdminNamedRemove(ctx)
+				return
+			}
+			notFoundHandler(ctx)
+
 		case "/demo":
 			ctx.Redirect("/demo/", fasthttp.StatusMovedPermanently)
 

@@ -197,6 +197,8 @@ function wifiDetails(wifi) {
   const enterprise = wifi.enterprise;
   if (enterprise) {
     add(box, line("Enterprise", enterprise.federation ? `federation ${enterprise.federation}` : "closed network"));
+    // visitors' servers come from realm records (admin-named.js), null before they are loaded
+    if (enterprise.federation && typeof realmRecordsIn === "function") add(box, line("Visitors", realmRecordsIn(enterprise.federation)));
     const aaa = enterprise.aaa || [];
     if (aaa.length === 0) add(box, line("Local users", "none (visitors only)"));
     for (const group of aaa) {
@@ -369,6 +371,7 @@ async function load() {
   } catch (e) {
     el.summary.textContent = `Couldn't load certificates: ${e.message}`;
   }
+  if (typeof loadNamed === "function") await loadNamed();
 }
 
 // --- actions ---
@@ -450,6 +453,7 @@ async function onConnect() {
     setStatus(el.authStatus, "Connected", "ok");
     el.dashboard.hidden = false;
     render();
+    if (typeof loadNamed === "function") await loadNamed();
   } catch (e) {
     setStatus(el.authStatus, e.message, "error");
     el.dashboard.hidden = true;
@@ -482,8 +486,10 @@ el.search.addEventListener("input", () => {
   render();
 });
 
-// reconnect with the key stored for this tab
-if (state.key) {
-  el.keyInput.value = state.key;
-  onConnect();
-}
+// reconnect with the key stored for this tab, once every script (admin-named.js too) has loaded
+window.addEventListener("load", () => {
+  if (state.key) {
+    el.keyInput.value = state.key;
+    onConnect();
+  }
+});

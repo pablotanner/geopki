@@ -11,7 +11,7 @@
     <header>
       <h1>GeoPKI Admin</h1>
       <p class="hint">
-        Every certificate in this server's database, with its extensions.
+        Every certificate and named record in this server's database.
         <a href="index.html">Back to the map</a>
       </p>
     </header>
@@ -25,6 +25,12 @@
     </section>
 
     <section id="dashboard" hidden>
+      <nav id="tabs" role="tablist" aria-label="View">
+        <button id="tab-certificates" class="tab" role="tab" type="button" aria-selected="true" aria-controls="cert-view">Certificates</button>
+        <button id="tab-named" class="tab" role="tab" type="button" aria-selected="false" aria-controls="named-view">Named records</button>
+      </nav>
+
+      <div id="cert-view" role="tabpanel" aria-labelledby="tab-certificates">
       <div id="toolbar">
         <span id="summary" role="status"></span>
         <div id="filter" role="group" aria-label="Show certificates"></div>
@@ -68,8 +74,74 @@
         <tbody id="cert-table-body"></tbody>
       </table>
       <p id="empty" class="muted" hidden>No certificates match.</p>
+      </div>
+
+      <div id="named-view" role="tabpanel" aria-labelledby="tab-named" hidden>
+        <div class="toolbar">
+          <span id="named-summary" class="summary" role="status"></span>
+          <div id="named-filter" class="filter" role="group" aria-label="Show records"></div>
+          <label>Search
+            <input id="named-search" type="search" placeholder="name, federation, server, authority..." />
+          </label>
+          <button id="named-refresh-button" type="button">Refresh</button>
+          <button id="named-add-toggle" type="button" aria-expanded="false" aria-controls="named-add-panel">Add records</button>
+          <button id="named-release-button" type="button" title="Make added and removed records part of the map">Release</button>
+        </div>
+
+        <div id="named-add-panel" class="panel" hidden>
+          <label for="named-json">Signed records, one or a JSON array (from <code>named-record sign</code>; the body of <code>POST /v1/named</code>)</label>
+          <textarea id="named-json" rows="10" spellcheck="false" placeholder='{"version":1,"type":"realm","name":"ethz.ch","authority":"switch","not_valid_after":"...","payload":{...},"signature":"..."}'></textarea>
+          <div class="row">
+            <label><input type="checkbox" id="named-add-release" checked /> Release right away</label>
+            <button id="named-add-button" type="button">Add</button>
+          </div>
+          <p class="hint">Records are sent exactly as pasted: the signature covers them, so they can't be reformatted here.</p>
+          <div id="named-add-status" class="status" role="status"></div>
+        </div>
+
+        <details id="authorities" class="panel">
+          <summary id="authorities-summary">Authorities</summary>
+          <p class="hint">Who may register which records, from the file given with <code>--authorities</code>. Changing it needs a restart.</p>
+          <table id="authority-table">
+            <thead>
+              <tr>
+                <th scope="col">Authority</th>
+                <th scope="col">May register</th>
+                <th scope="col">Key (SHA-256)</th>
+                <th scope="col">Records</th>
+              </tr>
+            </thead>
+            <tbody id="authority-table-body"></tbody>
+          </table>
+        </details>
+
+        <p class="hint">
+          <strong>Remove</strong> takes a record out of the map at the next release; a pending one is withdrawn right away.
+          <strong>Used at</strong>: the registered sites of the record's federation, where visitors from this realm use it.
+          A site that also lists its own servers for the realm is compared with the record.
+          Click a row for the full record.
+        </p>
+
+        <table id="named-table">
+          <thead>
+            <tr>
+              <th scope="col">Status</th>
+              <th scope="col">Record</th>
+              <th scope="col">Authority</th>
+              <th scope="col">Details</th>
+              <th scope="col">Valid</th>
+              <th scope="col">Used at</th>
+              <th scope="col"><span class="visually-hidden">Actions</span></th>
+            </tr>
+          </thead>
+          <tbody id="named-table-body"></tbody>
+        </table>
+        <p id="named-empty" class="muted" hidden>No records match.</p>
+        <p id="named-unavailable" class="muted" hidden>This server has no named records (map version 3 needed).</p>
+      </div>
     </section>
 
     <script src="admin.js"></script>
+    <script src="admin-named.js"></script>
   </body>
 </html>

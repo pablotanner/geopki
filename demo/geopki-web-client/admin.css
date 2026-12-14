@@ -106,6 +106,8 @@ section {
 
 #auth-bar,
 #toolbar,
+.toolbar,
+#tabs,
 .row {
   display: flex;
   flex-wrap: wrap;
@@ -113,11 +115,32 @@ section {
   gap: var(--space-2);
 }
 
-#toolbar {
+#toolbar,
+.toolbar {
   margin-bottom: var(--space-4);
 }
 
-#summary {
+#tabs {
+  gap: var(--space-1);
+  margin-bottom: var(--space-4);
+  border-bottom: var(--border-width) solid var(--color-border);
+}
+
+button.tab {
+  border-bottom-left-radius: 0;
+  border-bottom-right-radius: 0;
+  border-bottom-color: transparent;
+}
+
+button.tab[aria-selected="true"] {
+  font-weight: 600;
+  color: var(--color-accent);
+  border-color: var(--color-border);
+  border-bottom: var(--focus-width) solid var(--color-accent);
+}
+
+#summary,
+.summary {
   margin-right: auto;
   font-weight: 600;
 }
@@ -179,13 +202,15 @@ button.toggle[aria-pressed="true"] {
   border-color: var(--color-accent);
 }
 
-#filter {
+#filter,
+.filter {
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-1);
 }
 
-#insert-panel {
+#insert-panel,
+.panel {
   margin-bottom: var(--space-4);
   padding: var(--space-4);
   background: var(--color-surface);
@@ -194,16 +219,19 @@ button.toggle[aria-pressed="true"] {
 }
 
 #auth-status.ok,
-#insert-status.ok {
+#insert-status.ok,
+.status.ok {
   color: var(--color-ok);
 }
 
 #auth-status.error,
-#insert-status.error {
+#insert-status.error,
+.status.error {
   color: var(--color-danger);
 }
 
-#insert-status {
+#insert-status,
+.status {
   margin-top: var(--space-2);
   white-space: pre-wrap;
 }
@@ -258,7 +286,8 @@ tr.cert-row:hover {
   background: var(--color-ok-bg);
 }
 
-.badge.pending {
+.badge.pending,
+.chip.warn {
   color: var(--color-warn);
   background: var(--color-warn-bg);
 }
@@ -272,6 +301,17 @@ tr.cert-row:hover {
 .chip {
   background: var(--color-surface-muted);
   border: var(--border-width) solid var(--color-border);
+}
+
+.chip.ok {
+  color: var(--color-ok);
+  background: var(--color-ok-bg);
+}
+
+details.panel > summary {
+  min-height: var(--hit-target);
+  font-weight: 600;
+  cursor: pointer;
 }
 
 .chip.critical {
@@ -290,6 +330,11 @@ tr.cert-row:hover {
   display: flex;
   gap: var(--space-2);
   font-size: var(--text-sm);
+}
+
+.kv > span:last-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .kv .k {
